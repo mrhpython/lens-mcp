@@ -593,7 +593,7 @@ function catchesCwd() {
     const os = require("os");
     const path = require("path");
     const dir = expandHome(process.env.LENS_CATCHES_DIR)
-        || path.join(os.homedir(), "dev", "tools", "lens-kit");
+        || path.join(os.homedir(), "dev", "projects", "lens", "kit");
     try {
         if (fs.statSync(dir).isDirectory()) return dir;
     } catch (_) { /* missing: fall back below */ }
