@@ -689,7 +689,7 @@ const cwdArg = z.string().optional().describe(
 );
 
 const catchesCwdArg = z.string().optional().describe(
-    "Working directory to run in. catches.jsonl is read from and written to here. Defaults to ~/dev/tools/lens-kit (or LENS_CATCHES_DIR), so all catches land in one file."
+    "Working directory to run in. catches.jsonl is read from and written to here. Defaults to ~/dev/projects/lens/kit (or LENS_CATCHES_DIR), so all catches land in one file."
 );
 
 function artifactKitOutcome(res) {
