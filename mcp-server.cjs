@@ -11,6 +11,7 @@
  *   - validate_content: Multi-dimensional validation of AI-generated content
  *   - scrub_pii: PII-only pattern scan (no LLM)
  *   - lens_health: Check if Lens API service is running
+ *   - validation_submit / validation_receipt: async job and its receipt (lib/validation-jobs.cjs)
  *
  * B. Local validator tier — orchestrates local evidence search and optional
  *    `lens-kit` checks. These take LOCAL FILE PATHS and are stdio-only by design.
@@ -110,6 +111,16 @@ const server = new McpServer({
     version: PKG_VERSION
 });
 
+// Every registerTool call (here and in lib/) records its name, so the startup
+// log counts the tools actually registered instead of a hand-kept number (it
+// said 10 while 12 were registered).
+const REGISTERED_TOOLS = new Set();
+const _registerTool = server.registerTool.bind(server);
+server.registerTool = (name, ...rest) => {
+    REGISTERED_TOOLS.add(name);
+    return _registerTool(name, ...rest);
+};
+
 // --- Helpers ---
 
 function jsonResponse(payload) {
@@ -137,7 +148,7 @@ function apiRequest(method, path, body, options = {}) {
 
         const headers = {
             "Accept": "application/json",
-            "User-Agent": "soulfield-lens-mcp/1.2.0"
+            "User-Agent": `soulfield-lens-mcp/${PKG_VERSION}`
         };
 
         if (body) {
@@ -487,7 +498,7 @@ server.registerTool(
     "validate_content",
     {
         title: "Validate Content",
-        description: "Run the 10-lens validation gate on AI-generated content. Returns pass/fail, per-lens results, violation details, and a deterministic 0-10 score derived from violation counts (10 = clean, floors at 0; computed by the API tier layer, not by the LLM — the LLM-emitted 0-100 score was removed 2026-07-30). Requires SOULFIELD_API_KEY. Supports domains: general, finance, marketing, legal, seo, agency. WIRE CONTRACT (since 2026-08-10): each lens carries status (ran|skipped|error) and passed is null whenever no verdict was produced — parse passed===false as the violation signal, never !passed. HALT SEMANTICS: Rights runs first and halts the run on a critical violation; in a halted response downstream judged lenses read passed:null/status:skipped (unknown, not clean — consciousScan is non-blocking and keeps passed:true, its status:skipped is the never-ran signal).",
+        description: "Run the 10-lens validation gate on AI-generated content. Returns pass/fail, per-lens results, violation details, and a deterministic 0-10 score derived from violation counts (10 = clean, floors at 0; computed by the API tier layer, not by the LLM — the LLM-emitted 0-100 score was removed 2026-07-30). Requires SOULFIELD_API_KEY. Supports domains: general, finance, marketing, legal, seo, agency. WIRE CONTRACT (since 2026-08-10): each lens carries status (ran|skipped|error) and passed is null whenever no verdict was produced — parse passed===false as the violation signal, never !passed. BLOCKING (since lens-kit V23, 2026-12-01): every lens finding, Rights included, is advice by default; a lens finding fails the run only when the API profile lists that lens as blocking (gate.blocking_lenses, empty by default). What still fails closed: a PII pre-pass stop, and any core stage that could not run, which gives UNKNOWN (passed:null) — UNKNOWN is never a pass. A lens that did not run reads passed:null/status:skipped (unknown, not clean — consciousScan keeps passed:true, its status:skipped is the never-ran signal).",
         inputSchema: {
             text: z.string().describe("The AI-generated content to validate"),
             domain: z.enum(["general", "finance", "marketing", "legal", "seo", "agency"]).optional().describe("Domain context for validation (default: general)"),
@@ -653,7 +664,7 @@ function runKit(args, cwd) {
 function kitResponse(toolName, res, { violationCode = null } = {}) {
     if (res.spawn_error) {
         const hint = /ENOENT/.test(res.spawn_error)
-            ? `lens-kit not found (tried "${KIT_BIN}"). Install it (pip install lens_kit) or set LENS_KIT_BIN to its path. Verdict is UNKNOWN — do not treat this as a pass.`
+            ? `lens-kit not found (tried "${KIT_BIN}"). lens-kit is private since 2026-12-03 and has no public install: these local tools need an authorised local lens-kit checkout, with LENS_KIT_BIN set to its CLI. Hosted checks (validate_content, scrub_pii) use lens-api instead. Verdict is UNKNOWN — do not treat this as a pass.`
             : `${res.spawn_error} — verdict is UNKNOWN, do not treat this as a pass.`;
         return jsonError(toolName, new Error(hint));
     }
@@ -971,7 +982,7 @@ server.registerTool(
 async function main() {
     const transport = new StdioServerTransport();
     await server.connect(transport);
-    console.error("Soulfield Lens MCP Server running on stdio (10 tools available)");
+    console.error(`Soulfield Lens MCP Server running on stdio (${REGISTERED_TOOLS.size} tools available)`);
     if (!API_KEY) {
         console.error("WARNING: SOULFIELD_API_KEY not set — validate_content will fail");
     }
