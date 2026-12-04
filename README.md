@@ -1,5 +1,10 @@
 # Soulfield Lens — MCP server
 
+> **Status (2026-12-04).** `mrhpython/lens-kit` became private on 2026-12-03; it has no public install. The public
+> `api.soulfield.one/v1/*` routes, `/v1/demo` included, currently return HTTP 503 (`LENS_API_CLOSED=1`) while the
+> hosted product is rebuilt. This package, `@soulfield/lens-mcp`, stays public as the thin connector: it holds no lens
+> logic and calls whichever Lens API `SOULFIELD_API_BASE` names.
+
 Long jobs can use `validation_submit` followed by `validation_receipt` on a
 fresh MCP connection. Save the returned job ID with the candidate SHA-256 locally.
 Retrieve that ID after a polling timeout; do not submit the content again.
@@ -16,11 +21,13 @@ The gate is **fail-closed**: a borderline case returns UNKNOWN, never a silent p
 
 This is a local stdio boundary around the hosted Lens API (`api.soulfield.one`). It keeps repository access on the caller's machine and sends only the finished artifact text to the API gate. A scrub also sends the lines of your own identity file (`LENS_PUBLIC_IDENTITY_FILE`) that occur in that text, so they are not redacted.
 
-It exposes **two tiers**. The **gate tier** (3 tools) needs nothing but an API key. The **validator tier** (7 tools) adds one local orchestration entry point plus the optional `lens-kit` cross-file checks and defect memory that the single-document gate cannot see. Skip local evidence inputs and the gate tier works exactly as before.
+It exposes **12 tools in two tiers**. The **gate tier** (5 tools: `validate_content`, `scrub_pii`, `lens_health`, `validation_submit`, `validation_receipt`) needs nothing but an API key. The **validator tier** (7 tools: `validate_artifact` and six `lens-kit` tools) adds one local orchestration entry point plus the `lens-kit` cross-file checks and defect memory that the single-document gate cannot see. Skip local evidence inputs and the gate tier works exactly as before.
+
+**Findings are advice.** Since lens-kit V23 (2026-12-01) every lens finding, Rights included, is advice by default: it fails the run only when the API profile lists that lens in `gate.blocking_lenses` (empty by default). A PII pre-pass stop and any core stage that could not run still fail closed (UNKNOWN, never a pass).
 
 ## Try it before you install anything
 
-The keyless demo endpoint runs the same gate — a few runs a day per IP, no signup:
+Not available at present: `/v1/demo` returns HTTP 503 while the hosted product is rebuilt (see the status note above). When it is open, the keyless demo endpoint runs the same gate, a few runs a day per IP, no signup:
 
 ```bash
 curl -s https://api.soulfield.one/v1/demo \
@@ -73,16 +80,16 @@ Production calls need an API key — request one at [hello@soulfield.one](mailto
 | `validate_content` | Runs the outside-in gate over text. Returns pass/fail, score, per-dimension results, and violation details with reasoning. Optional `domain` (general, finance, marketing, legal, seo, agency) and `context` (audience/purpose). | key |
 | `scrub_pii` | Server-side scan for structured PII and secrets — emails, UK/US phone numbers, credit-card numbers, US SSNs, UK NI/UTR numbers, database connection strings, and common API-key/credential patterns. Returns scrubbed text (each match replaced by a type marker) plus findings. Pattern-based, no LLM call. Targets structured identifiers — it does not detect personal names or free-form PII, and structured-format coverage is best-effort, not exhaustive. | key |
 | `lens_health` | Checks the Lens API is up. Returns status and version. | none |
+| `validation_submit` | Submits text as an async job and returns its job ID at once. Save the ID; do not resubmit after a timeout. | key |
+| `validation_receipt` | Reads the job's receipt by ID, also from a fresh MCP connection. Pending, failed, expired and incomplete jobs confer no clearance. | key |
 
-### Validator tier — local; consistency checks require `lens-kit`
+### Validator tier — local; six tools require `lens-kit`
 
-> **Version note:** the validator tier lands in **1.1.0**. If `npm view @soulfield/lens-mcp version` still reports `1.0.0`, the registry has not caught up with this repo yet and `npx @soulfield/lens-mcp` will give you the three gate-tier tools only. Install from source in the meantime.
-
-> **Artifact orchestration:** `validate_artifact` lands in **1.2.0**. Its bounded local evidence search is built into this MCP package. Requested consistency checks still require `lens-kit`.
+> **Version note:** all 7 validator-tier tools, `validate_artifact` included, ship in **1.1.1**. `validate_artifact`'s bounded local evidence search is built into this package; requested consistency checks still require `lens-kit`.
 
 > **Side effect worth knowing:** every validator-tier call appends a row to `RUNS.md` in its working directory — that is the kit's run ledger, by design. The directory is the `cwd` argument, or the server's own cwd if you omit it, so pass `cwd` explicitly if you care where the ledger lives. Sensitive flag values are redacted in the row (`--deny <redacted>`), so deny terms do not land on disk.
 
-**Prerequisite:** `pip install lens_kit` (Apache-2.0, [github.com/mrhpython/lens-kit](https://github.com/mrhpython/lens-kit)), or set `LENS_KIT_BIN` to its path. Without it these six tools return **UNKNOWN with an error** — never a silent pass. No API key needed: they run locally and make no LLM call.
+**Prerequisite:** an authorised local `lens-kit` checkout, with `LENS_KIT_BIN` set to its CLI if it is not on `PATH`. `lens-kit` is private since 2026-12-03 and has no public install. Without it these six tools return **UNKNOWN with an error** — never a silent pass. No API key needed: they run locally and make no LLM call. Hosted checks (`validate_content`, `scrub_pii`, the async jobs) use the Lens API instead.
 
 **Why they run locally and not on the hosted API:** they take file paths off your disk. A hosted endpoint that accepted arbitrary local paths would be a file-disclosure vector, not a feature. On stdio the paths are your own machine, so the capability is safe here and only here — and for that reason it will not be added to the hosted API.
 
@@ -98,7 +105,7 @@ Production calls need an API key — request one at [hello@soulfield.one](mailto
 | `lens_catches_add` | Records a named defect so it is caught next time: what was wrong, the general pattern, the forward rule. Routine passes are rejected by design — only real defects. | — |
 | `lens_catches_stats` | Per-pattern recurrence counts with promote suggestions. Tells you what to harden next. | — |
 
-The two tiers are complementary, not alternatives. The gate has no tools and no file access — that is precisely what makes it an independent check, and it is also why it cannot see a contradiction spread across two files. The validator tier sees the disk; the gate owns the score. Pair them: gather substrate evidence with the local tools, hand the text to the gate, and never argue a gate FAIL into a PASS. Full protocol: [`docs/VALIDATOR-AGENT.md`](https://github.com/mrhpython/lens-kit/blob/main/docs/VALIDATOR-AGENT.md).
+The two tiers are complementary, not alternatives. The gate has no tools and no file access — that is precisely what makes it an independent check, and it is also why it cannot see a contradiction spread across two files. The validator tier sees the disk; the gate owns the score. Pair them: gather substrate evidence with the local tools, hand the text to the gate, and never argue a gate FAIL into a PASS. Full protocol: `docs/VALIDATOR-AGENT.md` in the private `lens-kit` checkout.
 
 ### One local entry point
 
@@ -147,14 +154,14 @@ Inputs of ~4,000 characters and up are submitted as an async job and polled to c
 
 ## The rest of the product
 
-This wrapper is one of several surfaces on the same engine:
+This wrapper is one of several surfaces on the same engine. While the `/v1/*` routes return HTTP 503 (status note above), the hosted surfaces below cannot run a check:
 
 - **Free one-output audit** — [api.soulfield.one/audit](https://api.soulfield.one/audit). The audit is the demo.
 - **Wire it in** (SDK stop-hook and middleware) — [api.soulfield.one/developers](https://api.soulfield.one/developers).
-- **Own it** — the kit: lenses, compiler, self-improve loop, validator agent, Apache-2.0. Train it on your own data. Public repo: [github.com/mrhpython/lens-kit](https://github.com/mrhpython/lens-kit) — clone it, `pip install -e ".[dev]"`, and the test suite runs offline with no key. Installing it is also what activates the validator tier above.
+- **The kit** (`lens-kit`: lenses, compiler, self-improve loop, validator agent) is private since 2026-12-03 and is not offered for download. An authorised local checkout is what activates the validator tier above.
 
 We hold our own marketing copy to the same gate this package exposes.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). (The lens-kit product is licensed separately under Apache-2.0.)
+MIT — see [LICENSE](LICENSE). (`lens-kit` is a separate, private product.)
